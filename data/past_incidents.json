@@ -1,0 +1,27 @@
+
+[
+  {
+    "id": "INC-H001",
+    "title": "Checkout errors after deployment",
+    "service": "checkout",
+    "content": "A checkout deployment introduced payment request failures. Error rates increased immediately after the release. The team investigated deployment changes and restored the previous stable version after approval."
+  },
+  {
+    "id": "INC-H002",
+    "title": "Database connection pool exhaustion",
+    "service": "database",
+    "content": "Multiple services experienced database timeouts because the connection pool reached capacity. Increasing available connections and reducing unnecessary queries restored service."
+  },
+  {
+    "id": "INC-H003",
+    "title": "Unauthorized customer information access",
+    "service": "security",
+    "content": "A permissions defect allowed one user to access another customer's information. The security team restricted access and investigated the affected accounts."
+  },
+  {
+    "id": "INC-H004",
+    "title": "Settings page display issue",
+    "service": "settings",
+    "content": "A frontend configuration change caused incorrect labels on the settings page. No customer data or account functionality was affected."
+  }
+]

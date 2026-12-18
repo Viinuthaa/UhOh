@@ -1,0 +1,39 @@
+
+[
+  {
+    "id": "RB-001",
+    "title": "Checkout payment failures",
+    "service": "checkout",
+    "content": "If checkout requests fail after a deployment, inspect application logs, payment gateway responses, and recent configuration changes. Compare error rates before and after deployment. Escalate persistent payment failures to the checkout owner. Do not retry payments blindly because duplicate charges may occur."
+  },
+  {
+    "id": "RB-002",
+    "title": "Database connection failures",
+    "service": "database",
+    "content": "When database connections fail, check connection pool saturation, database availability, authentication errors, and network connectivity. If several dependent services report database errors, investigate the shared database before treating each service as an independent incident."
+  },
+  {
+    "id": "RB-003",
+    "title": "Customer data exposure response",
+    "service": "security",
+    "content": "For suspected customer data exposure or unauthorized access, preserve relevant logs, restrict further exposure through approved procedures, and immediately notify the security owner. Do not close or downgrade the incident until the security team has reviewed it."
+  },
+  {
+    "id": "RB-004",
+    "title": "Service outage investigation",
+    "service": "platform",
+    "content": "For widespread service outages, inspect service health, dependency status, infrastructure alerts, and recent deployments. Identify affected services and notify the incident commander. Avoid restarting or rolling back services without appropriate authorization."
+  },
+  {
+    "id": "RB-005",
+    "title": "Customer record deletion and recovery",
+    "service": "database",
+    "content": "For suspected customer record deletion or data loss, preserve database logs and backups. Determine the scope and time range of affected records. Notify the database owner and security team. Never perform destructive recovery operations without approval."
+  },
+  {
+    "id": "RB-006",
+    "title": "Application configuration errors",
+    "service": "settings",
+    "content": "For settings page errors or incorrect configuration, reproduce the issue, inspect recent configuration changes, and check application logs. Low-impact display or spelling issues can be assigned to the relevant application owner."
+  }
+]

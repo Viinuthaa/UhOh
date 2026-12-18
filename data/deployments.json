@@ -1,0 +1,17 @@
+
+[
+  {
+    "id": "DEP-001",
+    "service": "checkout",
+    "version": "2.4.1",
+    "timestamp": "2026-12-18T19:45:00+05:30",
+    "description": "Updated payment processing and checkout validation"
+  },
+  {
+    "id": "DEP-002",
+    "service": "authentication",
+    "version": "1.8.2",
+    "timestamp": "2026-12-18T15:00:00+05:30",
+    "description": "Updated authentication timeout configuration"
+  }
+]

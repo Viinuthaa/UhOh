@@ -1,0 +1,27 @@
+
+[
+  {
+    "service": "checkout",
+    "status": "degraded",
+    "details": "Elevated payment request errors",
+    "timestamp": "2026-12-18T20:30:00+05:30"
+  },
+  {
+    "service": "database",
+    "status": "degraded",
+    "details": "High database connection latency",
+    "timestamp": "2026-12-18T20:31:00+05:30"
+  },
+  {
+    "service": "authentication",
+    "status": "degraded",
+    "details": "Increased authentication timeouts",
+    "timestamp": "2026-12-18T20:32:00+05:30"
+  },
+  {
+    "service": "settings",
+    "status": "healthy",
+    "details": "Operating normally",
+    "timestamp": "2026-12-18T20:32:00+05:30"
+  }
+]
