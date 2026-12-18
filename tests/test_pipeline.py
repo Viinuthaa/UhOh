@@ -277,3 +277,122 @@ def test_security_classification_is_preserved_with_widespread_degradation(
     assert "security_privacy" in result.risk_flags
     assert "widespread_outage" in result.risk_flags
     assert result.requires_approval is True
+
+
+def test_security_incident_remains_p1_when_live_llm_fails(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    make_empty_data_dir(tmp_path)
+
+    incident = Incident(
+        id="INC-SEC-FALLBACK",
+        text="Unauthorized access exposed customer information.",
+        service="authentication",
+    )
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=None,
+    )
+
+    assert result.type == IncidentType.SECURITY_PRIVACY
+    assert result.urgency == Urgency.P1
+    assert "security_privacy" in result.risk_flags
+    assert result.requires_approval is True
+    assert "page_owner" in [step.action for step in result.plan]
+    assert "escalate" in [step.action for step in result.plan]
+    assert result.confidence == 0.0
+    assert "live ai classification was unavailable" in result.uncertainty.lower()
+
+
+def test_data_loss_remains_p1_when_live_llm_fails(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    make_empty_data_dir(tmp_path)
+
+    incident = Incident(
+        id="INC-DATA-FALLBACK",
+        text="Customer records were deleted unexpectedly.",
+        service="database",
+    )
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=None,
+    )
+
+    assert result.type == IncidentType.DATA_LOSS
+    assert result.urgency == Urgency.P1
+    assert "data_loss" in result.risk_flags
+    assert result.requires_approval is True
+    assert "page_owner" in [step.action for step in result.plan]
+    assert "escalate" in [step.action for step in result.plan]
+    assert result.confidence == 0.0
+
+def test_triage_continues_when_trace_path_is_unwritable(
+    monkeypatch,
+    tmp_path,
+    caplog,
+):
+    import logging
+
+    monkeypatch.setenv("LLM_MODE", "mock")
+    make_empty_data_dir(tmp_path)
+
+    incident = Incident(
+        id="INC-TRACE-FAIL",
+        text="Unauthorized access exposed customer information.",
+        service="authentication",
+    )
+
+    # A directory cannot be used as a JSONL file.
+    trace_directory = tmp_path / "trace_directory"
+    trace_directory.mkdir()
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=trace_directory,
+    )
+
+    assert result.type == IncidentType.SECURITY_PRIVACY
+    assert result.urgency == Urgency.P1
+    assert result.requires_approval is True
+
+    assert "Could not write trace event" in caplog.text
+
+
+def test_trace_failure_does_not_change_low_risk_triage(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "mock")
+    make_empty_data_dir(tmp_path)
+
+    incident = Incident(
+        id="INC-TRACE-LOW",
+        text="The settings page has a minor spelling typo.",
+        service="settings",
+    )
+
+    trace_directory = tmp_path / "trace_directory"
+    trace_directory.mkdir()
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=trace_directory,
+    )
+
+    assert result.type == IncidentType.LOW_SEV
+    assert result.urgency == Urgency.P4
+    assert result.requires_approval is False
+    assert [step.action for step in result.plan] == ["create_ticket"]

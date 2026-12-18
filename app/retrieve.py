@@ -1,11 +1,14 @@
 
 import json
+import logging
 import math
 import re
 from pathlib import Path
 
 from app.models import Evidence, Incident
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -16,10 +19,8 @@ STOP_WORDS = {
     "what", "when", "where", "which", "with", "our", "we",
     "i", "my", "me", "after", "before", "there", "their",
     "they", "them", "can", "could", "would", "should",
-    "an", "also", "only", "not", "no", "all", "some",
+    "also", "only", "not", "no", "all", "some",
     "very", "more", "most", "other", "same", "one",
-
-    # Generic incident language.
     "error", "errors", "failure", "failures", "failed",
     "failing", "broken", "issue", "issues", "problem",
     "problems", "incident", "incidents", "report",
@@ -78,30 +79,66 @@ def load_documents(data_dir: Path | str = DEFAULT_DATA_DIR) -> list[dict]:
     for filename, source_type in sources:
         file_path = data_dir / filename
 
-        if not file_path.exists():
+        try:
+            with file_path.open("r", encoding="utf-8") as file:
+                records = json.load(file)
+
+        except FileNotFoundError:
+            logger.warning("Knowledge-base file is missing: %s", file_path)
+            continue
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+            logger.warning(
+                "Could not read knowledge-base file %s: %s",
+                file_path,
+                exc,
+            )
             continue
 
-        with file_path.open("r", encoding="utf-8") as file:
-            records = json.load(file)
-
         if not isinstance(records, list):
-            raise ValueError(f"{filename} must contain a JSON list")
+            logger.warning(
+                "Skipping %s: expected a JSON list at the root.",
+                filename,
+            )
+            continue
 
-        for record in records:
+        for index, record in enumerate(records):
             if not isinstance(record, dict):
+                logger.warning(
+                    "Skipping invalid record %s in %s: expected an object.",
+                    index,
+                    filename,
+                )
                 continue
 
             doc_id = record.get("id")
             content = record.get("content")
 
-            if not isinstance(doc_id, str) or not isinstance(content, str):
+            if not isinstance(doc_id, str) or not doc_id.strip():
+                logger.warning(
+                    "Skipping record %s in %s: missing a valid ID.",
+                    index,
+                    filename,
+                )
                 continue
 
+            if not isinstance(content, str) or not content.strip():
+                logger.warning(
+                    "Skipping record %s in %s: missing valid content.",
+                    index,
+                    filename,
+                )
+                continue
+
+            title = record.get("title", "")
+            service = record.get("service", "")
+
             documents.append({
-                "id": doc_id,
-                "title": str(record.get("title", "")),
-                "service": str(record.get("service", "")),
-                "content": content,
+                "id": doc_id.strip(),
+                "title": title.strip() if isinstance(title, str) else "",
+                "service": (
+                    service.strip() if isinstance(service, str) else ""
+                ),
+                "content": content.strip(),
                 "source_type": source_type,
             })
 
@@ -177,7 +214,6 @@ def retrieve_evidence(
     for document, tokens in zip(documents, tokenized_documents):
         matched_tokens = known_query_tokens.intersection(tokens)
 
-        # A single shared term is not enough to establish relevance.
         if len(matched_tokens) < 2:
             continue
 
@@ -189,7 +225,6 @@ def retrieve_evidence(
 
         scored_documents.append((normalized_score, document))
 
-    # Rank by relevance first. Prefer runbooks only when relevance is equal.
     scored_documents.sort(
         key=lambda item: (
             -item[0],
@@ -201,7 +236,7 @@ def retrieve_evidence(
     return [
         Evidence(
             doc_id=document["id"],
-            snippet=document["content"].strip(),
+            snippet=document["content"],
             source_type=document["source_type"],
         )
         for _, document in scored_documents[:top_k]

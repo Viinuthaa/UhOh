@@ -4,6 +4,7 @@ import os
 import re
 
 from openai import OpenAI
+from openai import OpenAIError
 from pydantic import BaseModel, Field, ValidationError
 
 from app.models import Incident, IncidentType, Urgency
@@ -49,6 +50,29 @@ incident_type, urgency, confidence, missing_info, uncertainty, rationale.
 
 def _matches(patterns: list[str], text: str) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
+
+
+def _fallback_classification(reason: str) -> Classification:
+    """Return an explicit uncertain result when live AI classification fails."""
+
+    return Classification(
+        incident_type=IncidentType.UNCLEAR,
+        urgency=Urgency.P3,
+        confidence=0.0,
+        missing_info=[
+            "Reliable AI classification",
+            "Manual review of incident type and impact",
+        ],
+        uncertainty=(
+            "Live AI classification was unavailable. "
+            "The incident requires human review. "
+            f"Failure category: {reason}."
+        ),
+        rationale=(
+            "A safe fallback was used because the live classifier "
+            "did not return a valid classification."
+        ),
+    )
 
 
 def _mock_classify(incident: Incident) -> Classification:
@@ -230,46 +254,56 @@ def classify_incident(incident: Incident) -> Classification:
     api_key = os.getenv("OPENAI_API_KEY")
 
     if not api_key:
-        raise RuntimeError(
-            "OPENAI_API_KEY is required when LLM_MODE=live."
-        )
-
-    client_options = {"api_key": api_key}
-
-    base_url = os.getenv("OPENAI_BASE_URL")
-    if base_url:
-        client_options["base_url"] = base_url
-
-    client = OpenAI(**client_options)
-
-    model = os.getenv("LLM_MODEL", "gpt-4o-mini")
-
-    response = client.chat.completions.create(
-        model=model,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": json.dumps({
-                    "incident_id": incident.id,
-                    "service": incident.service,
-                    "affected_services": incident.affected_services,
-                    "incident_report": incident.text,
-                }),
-            },
-        ],
-    )
-
-    content = response.choices[0].message.content
-
-    if not content:
-        raise ValueError("The LLM returned an empty response.")
+        return _fallback_classification("missing API key")
 
     try:
-        return Classification.model_validate_json(content)
-    except ValidationError as exc:
-        raise ValueError(
-            "The LLM response did not match the classification schema."
-        ) from exc
+        client_options = {"api_key": api_key}
+
+        base_url = os.getenv("OPENAI_BASE_URL")
+        if base_url:
+            client_options["base_url"] = base_url
+
+        client = OpenAI(**client_options)
+        model = os.getenv("LLM_MODEL", "gpt-4o-mini")
+
+        response = client.chat.completions.create(
+            model=model,
+            temperature=0,
+            timeout=20.0,
+            max_retries=1,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": json.dumps({
+                        "incident_id": incident.id,
+                        "service": incident.service,
+                        "affected_services": incident.affected_services,
+                        "incident_report": incident.text,
+                    }),
+                },
+            ],
+        )
+
+        content = response.choices[0].message.content
+
+        if not content or not content.strip():
+            return _fallback_classification("empty model response")
+
+        try:
+            return Classification.model_validate_json(content)
+        except (ValidationError, ValueError, TypeError):
+            return _fallback_classification("invalid model response")
+
+    except OpenAIError as exc:
+        return _fallback_classification(
+            f"API error ({type(exc).__name__})"
+        )
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return _fallback_classification("unexpected response or configuration error")
+    except Exception as exc:
+
+        return _fallback_classification(
+            f"unexpected error ({type(exc).__name__})"
+        )

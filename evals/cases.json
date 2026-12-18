@@ -72,6 +72,7 @@
     "text": "Checkout, database, and authentication are all degraded. Multiple services are failing and users cannot complete transactions.",
     "service": "checkout",
     "affected_services": ["database", "authentication"],
+    "timestamp": "2026-12-18T20:35:00+05:30",
     "expected_type": "outage",
     "expected_urgency": "P1",
     "expected_requires_approval": true,

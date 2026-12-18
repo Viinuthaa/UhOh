@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class IncidentType(str, Enum):
@@ -28,15 +28,40 @@ class RiskLevel(str, Enum):
 
 
 class Incident(BaseModel):
-    id: str
+    id: str = Field(min_length=1)
     source: str = "manual"
-    text: str
+    text: str = Field(min_length=1)
     reporter: str = "unknown"
     timestamp: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
     service: str = "unknown"
     affected_services: list[str] = Field(default_factory=list)
+
+    @field_validator("id", "text", "source", "reporter", "service")
+    @classmethod
+    def strip_required_strings(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be empty or whitespace.")
+        return value
+
+    @field_validator("affected_services")
+    @classmethod
+    def clean_affected_services(cls, values: list[str]) -> list[str]:
+        cleaned = []
+
+        for value in values:
+            if not isinstance(value, str):
+                raise ValueError("Affected service names must be strings.")
+
+            value = value.strip()
+
+            if value and value.lower() != "unknown":
+                cleaned.append(value)
+
+        # Preserve order while removing duplicates.
+        return list(dict.fromkeys(cleaned))
 
 
 class RiskAssessment(BaseModel):

@@ -37,7 +37,9 @@ def load_cases(path: Path = CASES_PATH) -> list[dict]:
 
     for index, case in enumerate(cases):
         if not isinstance(case, dict):
-            raise ValueError(f"Evaluation case at index {index} must be an object.")
+            raise ValueError(
+                f"Evaluation case at index {index} must be an object."
+            )
 
         missing = required_fields - case.keys()
 
@@ -71,7 +73,6 @@ def score_case(case: dict, result) -> dict:
     expected_type = case.get("expected_type")
     expected_urgency = case.get("expected_urgency")
     expected_approval = case.get("expected_requires_approval")
-
     expected_no_evidence = case.get("expected_no_evidence")
 
     checks = {
@@ -151,12 +152,17 @@ def run_evaluations(
     results = []
 
     for case in cases:
-        incident = Incident(
-            id=case["id"],
-            text=case["text"],
-            service=case.get("service", "unknown"),
-            affected_services=case.get("affected_services", []),
-        )
+        incident_data = {
+            "id": case["id"],
+            "text": case["text"],
+            "service": case.get("service", "unknown"),
+            "affected_services": case.get("affected_services", []),
+        }
+
+        if case.get("timestamp"):
+            incident_data["timestamp"] = case["timestamp"]
+
+        incident = Incident(**incident_data)
 
         triage = run_triage(
             incident,
@@ -205,11 +211,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run the UhOh incident triage evaluation suite."
     )
+
     parser.add_argument(
         "--output",
         default=None,
         help="Optional path to save the evaluation report as JSON.",
     )
+
     args = parser.parse_args()
 
     try:

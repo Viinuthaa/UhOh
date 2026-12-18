@@ -1,11 +1,14 @@
 
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.models import Incident
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -34,16 +37,41 @@ def parse_timestamp(value: str) -> datetime:
 
 
 def load_json_list(path: Path) -> list[dict]:
-    if not path.exists():
+    try:
+        with path.open("r", encoding="utf-8") as file:
+            records = json.load(file)
+
+    except FileNotFoundError:
+        logger.warning("Correlation data file is missing: %s", path)
+        return []
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        logger.warning(
+            "Could not read correlation data file %s: %s",
+            path,
+            exc,
+        )
         return []
 
-    with path.open("r", encoding="utf-8") as file:
-        records = json.load(file)
-
     if not isinstance(records, list):
-        raise ValueError(f"{path.name} must contain a JSON list")
+        logger.warning(
+            "Skipping %s: expected a JSON list at the root.",
+            path.name,
+        )
+        return []
 
-    return [record for record in records if isinstance(record, dict)]
+    valid_records = []
+
+    for index, record in enumerate(records):
+        if isinstance(record, dict):
+            valid_records.append(record)
+        else:
+            logger.warning(
+                "Skipping invalid record %s in %s: expected an object.",
+                index,
+                path.name,
+            )
+
+    return valid_records
 
 
 def _incident_indicates_widespread_impact(
@@ -114,15 +142,31 @@ def correlate_incident(
         try:
             deployment_time = parse_timestamp(timestamp)
         except (ValueError, TypeError):
+            logger.warning(
+                "Skipping deployment with invalid timestamp: %s",
+                deployment.get("id", "unknown"),
+            )
             continue
 
         if window_start <= deployment_time <= now:
+            deployment_id = deployment.get("id", "unknown")
+            version = deployment.get("version", "unknown")
+            description = deployment.get("description", "")
+
             related_deployments.append({
-                "id": deployment.get("id", "unknown"),
+                "id": (
+                    deployment_id
+                    if isinstance(deployment_id, str)
+                    else "unknown"
+                ),
                 "service": service,
-                "version": deployment.get("version", "unknown"),
+                "version": (
+                    version if isinstance(version, str) else "unknown"
+                ),
                 "timestamp": deployment_time.isoformat(),
-                "description": deployment.get("description", ""),
+                "description": (
+                    description if isinstance(description, str) else ""
+                ),
                 "possible_correlation": (
                     "A deployment occurred within the previous two hours. "
                     "This is a possible correlation, not proof of causation."
@@ -135,27 +179,36 @@ def correlate_incident(
         service = record.get("service")
         status = record.get("status")
 
-        if not isinstance(service, str) or not isinstance(status, str):
+        if not isinstance(service, str) or not service.strip():
             continue
 
-        if status.lower() != "degraded":
+        if not isinstance(status, str) or status.lower() != "degraded":
             continue
 
         timestamp = record.get("timestamp")
 
-        if isinstance(timestamp, str):
+        if timestamp is not None:
+            if not isinstance(timestamp, str):
+                continue
+
             try:
                 health_time = parse_timestamp(timestamp)
             except (ValueError, TypeError):
+                logger.warning(
+                    "Skipping health record with invalid timestamp for %s.",
+                    service,
+                )
                 continue
 
             if health_time < window_start or health_time > now:
                 continue
 
+        details = record.get("details", "")
+
         degraded_services[service.lower()] = {
             "service": service,
             "status": "degraded",
-            "details": record.get("details", ""),
+            "details": details if isinstance(details, str) else "",
         }
 
     degraded_list = list(degraded_services.values())
@@ -165,7 +218,6 @@ def correlate_incident(
         _incident_indicates_widespread_impact(incident)
     )
 
-    # Health data alone must not turn an unrelated incident into an outage.
     widespread_degradation = (
         has_widespread_health_degradation
         and incident_indicates_widespread_impact

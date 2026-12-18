@@ -255,3 +255,143 @@ def test_unrelated_health_degradation_does_not_escalate_security_incident(
     )
 
     assert result["widespread_degradation"] is False
+
+def test_malformed_deployment_json_does_not_crash(tmp_path):
+    (tmp_path / "deployments.json").write_text(
+        "{invalid json",
+        encoding="utf-8",
+    )
+    (tmp_path / "service_health.json").write_text(
+        "[]",
+        encoding="utf-8",
+    )
+
+    incident = Incident(
+        id="INC-TEST",
+        text="Checkout payment errors",
+        service="checkout",
+    )
+
+    result = correlate_incident(
+        incident,
+        data_dir=tmp_path,
+        now=FIXED_NOW,
+    )
+
+    assert result["related_deployments"] == []
+    assert result["degraded_services"] == []
+    assert result["widespread_degradation"] is False
+
+
+def test_wrong_json_root_type_does_not_crash_correlation(tmp_path):
+    (tmp_path / "deployments.json").write_text(
+        '{"id": "DEP-001"}',
+        encoding="utf-8",
+    )
+    (tmp_path / "service_health.json").write_text(
+        "[]",
+        encoding="utf-8",
+    )
+
+    incident = Incident(
+        id="INC-TEST",
+        text="Checkout payment errors",
+        service="checkout",
+    )
+
+    result = correlate_incident(
+        incident,
+        data_dir=tmp_path,
+        now=FIXED_NOW,
+    )
+
+    assert result["related_deployments"] == []
+    assert result["degraded_services"] == []
+
+
+def test_skips_invalid_correlation_records_and_keeps_valid_ones(
+    tmp_path,
+):
+    deployments = [
+        None,
+        {"id": "DEP-BAD", "service": "checkout"},
+        {
+            "id": "DEP-VALID",
+            "service": "checkout",
+            "version": "2.4.1",
+            "timestamp": "2026-12-18T20:00:00+00:00",
+            "description": "Updated payment processing",
+        },
+    ]
+
+    health = [
+        None,
+        {"service": 123, "status": "degraded"},
+        {
+            "service": "checkout",
+            "status": "degraded",
+            "details": "Payment errors",
+            "timestamp": "2026-12-18T20:30:00+00:00",
+        },
+    ]
+
+    (tmp_path / "deployments.json").write_text(
+        json.dumps(deployments),
+        encoding="utf-8",
+    )
+    (tmp_path / "service_health.json").write_text(
+        json.dumps(health),
+        encoding="utf-8",
+    )
+
+    incident = Incident(
+        id="INC-TEST",
+        text="Checkout payment errors",
+        service="checkout",
+    )
+
+    result = correlate_incident(
+        incident,
+        data_dir=tmp_path,
+        now=FIXED_NOW,
+    )
+
+    assert len(result["related_deployments"]) == 1
+    assert result["related_deployments"][0]["id"] == "DEP-VALID"
+    assert len(result["degraded_services"]) == 1
+    assert result["degraded_services"][0]["service"] == "checkout"
+
+
+def test_invalid_deployment_timestamp_is_skipped(tmp_path):
+    deployments = [
+        {
+            "id": "DEP-BAD",
+            "service": "checkout",
+            "version": "2.4.1",
+            "timestamp": "not-a-valid-timestamp",
+            "description": "Invalid timestamp deployment",
+        }
+    ]
+
+    (tmp_path / "deployments.json").write_text(
+        json.dumps(deployments),
+        encoding="utf-8",
+    )
+    (tmp_path / "service_health.json").write_text(
+        "[]",
+        encoding="utf-8",
+    )
+
+    incident = Incident(
+        id="INC-TEST",
+        text="Checkout payment errors",
+        service="checkout",
+    )
+
+    result = correlate_incident(
+        incident,
+        data_dir=tmp_path,
+        now=FIXED_NOW,
+    )
+
+    assert result["related_deployments"] == []

@@ -1,4 +1,5 @@
 
+import logging
 from pathlib import Path
 
 from app.models import (
@@ -15,6 +16,8 @@ from app.llm import classify_incident
 from app.retrieve import retrieve_evidence
 from app.correlate import correlate_incident
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DEFAULT_TRACE_PATH = (
@@ -33,24 +36,31 @@ def _write_trace(
     if trace_path is None:
         return
 
-    path = Path(trace_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path = Path(trace_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
 
-    event = TraceEvent(
-        step=step,
-        input_summary=input_summary,
-        output=output,
-    )
+        event = TraceEvent(
+            step=step,
+            input_summary=input_summary,
+            output=output,
+        )
 
-    with path.open("a", encoding="utf-8") as file:
-        file.write(event.model_dump_json() + "\n")
+        with path.open("a", encoding="utf-8") as file:
+            file.write(event.model_dump_json() + "\n")
+
+    except (OSError, ValueError, TypeError) as exc:
+        logger.warning(
+            "Could not write trace event '%s': %s",
+            step,
+            exc,
+        )
 
 
 def _apply_deterministic_type(
     incident_type: IncidentType,
     risk_flags: list[str],
 ) -> IncidentType:
-    # Protected incident categories take precedence over outage correlation.
     if "security_privacy" in risk_flags:
         return IncidentType.SECURITY_PRIVACY
 
@@ -169,12 +179,9 @@ def run_triage(
         if "widespread_outage" not in risk_flags:
             risk_flags.append("widespread_outage")
 
-        # Keep the assessment consistent with the correlation result.
         if "widespread_outage" not in assessment.risk_flags:
             assessment.risk_flags.append("widespread_outage")
 
-        # Widespread degradation is a deterministic signal that raises
-        # urgency and activates protected-action restrictions.
         urgency = Urgency.P1
         assessment.block_close = True
         assessment.block_downgrade = True
@@ -184,11 +191,8 @@ def run_triage(
             risk_flags,
         )
 
-        # The original classifier may have returned "unclear".
-        # Confidence must reflect the additional correlation signal.
         confidence = max(confidence, 0.90)
 
-        # Do not replace a more specific protected classification.
         if incident_type == IncidentType.OUTAGE:
             rationale = (
                 "Service-health records indicate widespread degradation "
