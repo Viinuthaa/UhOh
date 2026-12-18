@@ -15,6 +15,7 @@ from app.rules import assess_risk, enforce_urgency
 from app.llm import classify_incident
 from app.retrieve import retrieve_evidence
 from app.correlate import correlate_incident
+from app.tools import execute_action
 
 
 logger = logging.getLogger(__name__)
@@ -261,6 +262,30 @@ def run_triage(
         for step in plan
     )
 
+    # Execute every planned action through the safety gate.
+    # Only low-risk actions execute automatically.
+    tool_results = [
+        execute_action(
+            action=step.action,
+            incident=incident,
+            assessment=assessment,
+            approved=False,
+        )
+        for step in plan
+    ]
+
+    _write_trace(
+        trace_path,
+        "tool_execution",
+        f"Processing planned actions for incident {incident.id}",
+        {
+            "tool_results": [
+                item.model_dump(mode="json")
+                for item in tool_results
+            ]
+        },
+    )
+
     result = TriageResult(
         incident_id=incident.id,
         type=incident_type,
@@ -272,6 +297,7 @@ def run_triage(
         uncertainty=uncertainty,
         plan=plan,
         requires_approval=requires_approval,
+        tool_results=tool_results,
     )
 
     _write_trace(

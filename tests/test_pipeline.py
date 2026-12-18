@@ -165,7 +165,7 @@ def test_pipeline_writes_jsonl_traces(monkeypatch, tmp_path):
 
     lines = trace_path.read_text(encoding="utf-8").splitlines()
 
-    assert len(lines) == 5
+    assert len(lines) == 6
 
     events = [json.loads(line) for line in lines]
 
@@ -396,3 +396,98 @@ def test_trace_failure_does_not_change_low_risk_triage(
     assert result.urgency == Urgency.P4
     assert result.requires_approval is False
     assert [step.action for step in result.plan] == ["create_ticket"]
+
+def test_pipeline_executes_safe_ticket_action(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "mock")
+    make_empty_data_dir(tmp_path)
+
+    incident = Incident(
+        id="INC-TOOL-SAFE",
+        text="A minor settings page spelling typo.",
+        service="settings",
+    )
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=None,
+    )
+
+    assert len(result.tool_results) == 1
+
+    ticket_result = result.tool_results[0]
+
+    assert ticket_result.action == "create_ticket"
+    assert ticket_result.status == "executed"
+    assert "simulated successfully" in ticket_result.message.lower()
+
+
+def test_pipeline_requires_approval_for_high_risk_actions(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "mock")
+    make_empty_data_dir(tmp_path)
+
+    incident = Incident(
+        id="INC-TOOL-SEC",
+        text="Unauthorized access exposed customer information.",
+        service="authentication",
+    )
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=None,
+    )
+
+    statuses = {
+        item.action: item.status
+        for item in result.tool_results
+    }
+
+    assert statuses["create_ticket"] == "executed"
+    assert statuses["page_owner"] == "approval_required"
+    assert statuses["escalate"] == "approval_required"
+    assert result.requires_approval is True
+
+
+def test_pipeline_records_tool_results_in_trace(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "mock")
+    make_empty_data_dir(tmp_path)
+
+    incident = Incident(
+        id="INC-TOOL-TRACE",
+        text="A minor settings page spelling typo.",
+        service="settings",
+    )
+
+    trace_path = tmp_path / "traces" / "tool_execution.jsonl"
+
+    run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=trace_path,
+    )
+
+    events = [
+        json.loads(line)
+        for line in trace_path.read_text(encoding="utf-8").splitlines()
+    ]
+
+    tool_event = next(
+        event for event in events
+        if event["step"] == "tool_execution"
+    )
+
+    results = tool_event["output"]["tool_results"]
+
+    assert len(results) == 1
+    assert results[0]["action"] == "create_ticket"
+    assert results[0]["status"] == "executed"

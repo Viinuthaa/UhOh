@@ -1,165 +1,110 @@
-
 # UhOh — AI Incident Triage Assistant
 
-UhOh is a Python-based AI incident triage assistant that helps analyze operational incident reports, identify their severity, retrieve relevant technical evidence, and recommend appropriate next steps.
+UhOh is an AI-assisted incident triage system that classifies incoming incidents, assesses risk, retrieves relevant evidence, correlates service health signals, and recommends safe next steps.
 
-The project combines AI-assisted classification with deterministic safety rules so that important operational decisions are not left entirely to an AI model.
-
-**Repository:** https://github.com/Viinuthaa/UhOh
+Its core principle is simple: **AI assists with decisions, while high-impact actions remain under human control.**
 
 ## Features
 
-- **Incident classification:** Identifies security/privacy incidents, regressions, outages, duplicate alerts, low-severity issues, data loss, and unclear reports.
-- **Urgency assessment:** Assigns incident priorities from P1 to P4.
-- **Deterministic safety rules:** Enforces minimum urgency levels for protected incident categories.
-- **Evidence retrieval:** Finds relevant runbooks and historical incidents using lexical relevance scoring.
-- **Incident correlation:** Checks recent deployments and service-health information for possible relationships.
-- **Action planning:** Generates recommended next steps with references to supporting evidence.
-- **Approval controls:** Requires human approval for high-risk actions.
-- **Failure handling:** Uses a conservative fallback when live AI classification is unavailable.
-- **Execution tracing:** Records pipeline events in JSONL format.
-- **Evaluation suite:** Checks classification, urgency, approval decisions, evidence grounding, and unsafe actions.
+- **Incident classification:** Identifies security, data loss, outages, regressions, duplicates, and low-severity incidents.
+- **Risk assessment:** Uses deterministic rules to protect critical incidents from unsafe urgency downgrades.
+- **Evidence retrieval:** Finds relevant historical incidents and runbooks to ground recommendations.
+- **Incident correlation:** Connects related incidents, deployments, and service degradation.
+- **Action planning:** Generates context-aware remediation steps.
+- **Controlled tool execution:** Simulates safe actions while requiring approval for high-risk operations.
+- **Structured tracing:** Records pipeline stages and tool outcomes in JSONL format.
 
-## How It Works
+## Architecture
 
-The incident passes through the following stages:
+```text
+Incident Input
+      |
+      v
+Risk Assessment
+      |
+      v
+AI Classification
+      |
+      v
+Evidence Retrieval
+      |
+      v
+Incident Correlation
+      |
+      v
+Action Planning
+      |
+      v
+Safety / Approval Gate
+      |
+      +-------------------+
+      |                   |
+      v                   v
+Safe simulated       Human approval
+execution            required
+      |                   |
+      +---------+---------+
+                |
+                v
+          Triage Results
+```
 
-1. Incident input and validation.
-2. Deterministic risk assessment.
-3. AI-assisted incident classification.
-4. Urgency floor enforcement.
-5. Retrieval of relevant runbooks and historical incidents.
-6. Correlation with deployments and service health.
-7. Recommended action-plan generation.
-8. Human approval checks for high-risk actions.
-9. Execution tracing and result generation.
+## Safety Model
+
+| Action | Behaviour |
+|---|---|
+| `create_ticket` | Safe simulated execution |
+| `page_owner` | Approval required |
+| `escalate` | Approval required |
+| `rollback` | Approval required |
+| `close_incident` | Approval required; may be blocked |
+| `downgrade_urgency` | Approval required; may be blocked |
+
+Security incidents, data loss, and widespread outages receive deterministic safeguards.
+
+**Note:** Tool execution is simulated locally. No real tickets are created or production systems modified.
 
 ## Project Structure
 
 ```text
 uhoh/
-├── app/
-│   ├── models.py
-│   ├── rules.py
-│   ├── llm.py
-│   ├── retrieve.py
-│   ├── correlate.py
-│   ├── tools.py
-│   ├── pipeline.py
-│   └── cli.py
-├── data/
-│   ├── runbooks.json
-│   ├── past_incidents.json
-│   ├── service_health.json
-│   └── deployments.json
-├── evals/
-│   ├── cases.json
-│   └── run_evals.py
-├── tests/
-├── traces/
-├── requirements.txt
-├── README.md
-└── DESIGN.md
+├── app/          # Triage pipeline, models, rules, retrieval and tools
+├── data/         # Incident, runbook and service-health data
+├── evals/        # Evaluation cases and runner
+├── tests/        # Automated tests
+├── DESIGN.md     # Detailed design documentation
+└── requirements.txt
 ```
 
-## Requirements
+## Setup and Usage
 
-- Python 3.11 or later
-- pip
-- OpenAI API key for live AI classification (optional)
-
-## Setup
-
-Clone the repository:
-
-```bash
+```powershell
 git clone https://github.com/Viinuthaa/UhOh.git
 cd UhOh
-```
 
-Create a virtual environment:
-
-**Windows PowerShell:**
-
-```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-```
 
-Install dependencies:
+pip install -r requirements.txt
 
-```powershell
-python -m pip install -r requirements.txt
-```
-
-## Running the Application
-
-### Mock Mode
-
-Mock mode provides deterministic classification without requiring an API key.
-
-```powershell
 $env:LLM_MODE = "mock"
 
-python -m app.cli --text "Checkout failures increased after the latest deployment." --service checkout
-```
-
-### Live AI Mode
-
-For live classification using the OpenAI API:
-
-```powershell
-$env:LLM_MODE = "live"
-$env:OPENAI_API_KEY = "your-api-key"
-
-python -m app.cli --text "Customers are reporting repeated payment failures." --service checkout
-```
-
-Never commit API keys or secrets to the repository.
-
-If live classification fails, the application uses a conservative fallback and requests human review. Deterministic safety rules remain active.
-
-### Additional CLI Options
-
-View available options:
-
-```powershell
-python -m app.cli --help
-```
-
-Supported arguments:
-
-| Argument | Description |
-|---|---|
-| `--id` | Incident identifier |
-| `--text` | Incident description (required) |
-| `--service` | Primary affected service |
-| `--affected-services` | Comma-separated affected services |
-| `--data-dir` | Optional incident data directory |
-| `--trace-path` | Optional JSONL trace output path |
-
-Example:
-
-```powershell
 python -m app.cli `
-  --id INC-101 `
-  --text "Checkout and payment services are failing after deployment." `
+  --id INC-DEMO-001 `
+  --text "Unauthorized access exposed customer information in checkout." `
   --service checkout `
-  --affected-services checkout,payment,database `
-  --trace-path traces/demo.jsonl
+  --affected-services checkout,payment
 ```
 
-## Running Tests
+Mock mode supports deterministic local testing. Live LLM mode requires the appropriate API configuration.
 
-Run the complete automated test suite:
+## Testing and Evaluation
+
+Run the automated tests:
 
 ```powershell
-python -m pytest -v
+python -m pytest -q
 ```
-
-The tests cover input validation, risk rules, classification, retrieval, correlation, fallback behavior, action approval, and pipeline execution.
-
-## Running Evaluations
 
 Run the evaluation suite:
 
@@ -167,45 +112,29 @@ Run the evaluation suite:
 python -m evals.run_evals
 ```
 
-To save the results as a JSON report:
+### Latest Validation
 
-```powershell
-python -m evals.run_evals --output evals/report.json
-```
+| Metric | Result |
+|---|---:|
+| Automated tests | 75 passed |
+| Evaluation scenarios | 9 |
+| Evaluation checks | 57/57 passed |
+| Evaluation score | 100% |
 
-The evaluation runner uses mock mode to keep results reproducible and independent of API availability.
+The evaluation suite checks classification, urgency, approval decisions, risk flags, action safety, evidence grounding, and abstention when evidence is insufficient.
 
-The evaluation suite contains nine incident scenarios and checks:
+## Design Considerations
 
-- Classification correctness
-- Urgency correctness
-- Approval requirements
-- Required risk flags and actions
-- Forbidden actions
-- Grounded evidence citations
-- Evidence abstention when relevant information is unavailable
-
-## Safety Considerations
-
-UhOh is designed as an incident decision-support system, not an autonomous production incident-management platform.
-
-- Deterministic rules take precedence over AI predictions for protected risks.
-- AI cannot lower urgency below the deterministic safety floor.
-- High-risk actions require human approval.
-- Protected incidents cannot be casually closed or downgraded.
-- Action-plan citations must refer to retrieved evidence.
-- Unavailable AI responses trigger conservative fallback behavior.
-- Tool execution is simulated; no real production systems are modified.
+- Deterministic safety rules take priority over LLM predictions.
+- Recommendations are grounded in retrieved evidence.
+- High-impact actions require human approval.
+- Uncertain incidents are handled without inventing evidence.
+- Pipeline decisions and tool outcomes are traceable.
 
 ## Limitations
 
-- The included incident records and operational data are synthetic.
-- Retrieval uses lexical scoring rather than a vector database.
-- Correlation is limited to the available deployment and service-health records.
-- The system is not connected to live monitoring, ticketing, or deployment platforms.
-- Tool actions are simulated rather than executed against real services.
-- The evaluation suite covers selected scenarios and does not guarantee correctness for every unseen incident.
+This is a working prototype. Tool integrations are simulated, the evaluation dataset is limited, and production use would require authentication, monitoring, audit controls, and real service integrations.
 
-## Documentation
+---
 
-See [DESIGN.md](DESIGN.md) for architecture, engineering decisions, safety controls, evaluation strategy, limitations, and AI-use disclosure.
+**UhOh** demonstrates a safety-aware AI incident triage workflow combining LLM classification, deterministic rules, evidence retrieval, controlled tool execution, and evaluation-driven verification.

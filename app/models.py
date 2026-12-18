@@ -60,7 +60,6 @@ class Incident(BaseModel):
             if value and value.lower() != "unknown":
                 cleaned.append(value)
 
-        # Preserve order while removing duplicates.
         return list(dict.fromkeys(cleaned))
 
 
@@ -84,6 +83,13 @@ class PlanStep(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+class ToolResult(BaseModel):
+    action_id: str
+    action: str
+    status: str
+    message: str
+
+
 class TriageResult(BaseModel):
     incident_id: str
     type: IncidentType
@@ -95,13 +101,7 @@ class TriageResult(BaseModel):
     uncertainty: str = ""
     plan: list[PlanStep] = Field(default_factory=list)
     requires_approval: bool = False
-
-
-class ToolResult(BaseModel):
-    action_id: str
-    action: str
-    status: str
-    message: str
+    tool_results: list[ToolResult] = Field(default_factory=list)
 
 
 class TraceEvent(BaseModel):
