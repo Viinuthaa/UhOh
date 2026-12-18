@@ -8,29 +8,25 @@ RULES = [
     {
         "flag": "security_privacy",
         "patterns": [
-            r"\bunauthorized access\b",
+            r"\bunauthori[sz]ed access\b",
             r"\bdata breach\b",
             r"\bprivacy breach\b",
-            r"\bexposed credentials?\b",
-            r"\bleaked credentials?\b",
-            r"\buser can see another user",
-            r"\bpersonal information exposed\b",
-            r"\bpii exposed\b",
-            r"\baccount takeover\b",
             r"\bcustomer data exposed\b",
+            r"\bcredentials exposed\b",
+            r"\bpersonal information leaked\b",
+            r"\bexposed customer information\b",
         ],
         "urgency": Urgency.P1,
     },
     {
         "flag": "data_loss",
         "patterns": [
-            r"\bdeleted customer records?\b",
-            r"\blost customer data\b",
             r"\bdata loss\b",
-            r"\bpermanently deleted\b",
-            r"\bbackup deleted\b",
-            r"\bmissing customer records?\b",
-            r"\bdata has been erased\b",
+            r"\bcustomer records? deleted\b",
+            r"\bdeleted customer records?\b",
+            r"\bdata deleted\b",
+            r"\bdata corrupted\b",
+            r"\brecords? erased\b",
             r"\bcustomer records?\b.{0,50}\b(deleted|erased|lost)\b",
         ],
         "urgency": Urgency.P1,
@@ -38,12 +34,18 @@ RULES = [
     {
         "flag": "widespread_outage",
         "patterns": [
-            r"\bdown for everyone\b",
             r"\bwidespread outage\b",
-            r"\ball users\b.{0,50}\b(down|unable|cannot|can't)\b",
-            r"\bmultiple services\b.{0,50}\b(degraded|down|failing)\b",
-            r"\bentire platform\b.{0,50}\b(down|unavailable)\b",
+            r"\ball services down\b",
+            r"\ball services are down\b",
+            r"\bservices are down\b",
+            r"\bmultiple services are down\b",
             r"\bplatform-wide outage\b",
+            r"\ball users affected\b",
+            r"\bcompletely down\b",
+            r"\bservice unavailable across\b",
+            r"\bentire platform is down\b",
+            r"\bentire platform down\b",
+            r"\bplatform is down for everyone\b",
         ],
         "urgency": Urgency.P1,
     },
@@ -62,31 +64,38 @@ def assess_risk(incident: Incident) -> RiskAssessment:
     text = incident.text.lower()
 
     flags = []
-    urgency_floors = []
+    urgency_floor = None
 
     for rule in RULES:
-        matched = any(
+        if any(
             re.search(pattern, text)
             for pattern in rule["patterns"]
-        )
-
-        if matched:
+        ):
             flags.append(rule["flag"])
-            urgency_floors.append(rule["urgency"])
 
-    floor = None
+            candidate = rule["urgency"]
 
-    if urgency_floors:
-        floor = min(
-            urgency_floors,
-            key=lambda urgency: PRIORITY[urgency],
-        )
+            if (
+                urgency_floor is None
+                or PRIORITY[candidate] < PRIORITY[urgency_floor]
+            ):
+                urgency_floor = candidate
+
+    protected_risks = {
+        "security_privacy",
+        "data_loss",
+        "widespread_outage",
+    }
+
+    has_protected_risk = bool(
+        protected_risks.intersection(flags)
+    )
 
     return RiskAssessment(
         risk_flags=flags,
-        floor_urgency=floor,
-        block_close=bool(flags),
-        block_downgrade=bool(flags),
+        floor_urgency=urgency_floor,
+        block_close=has_protected_risk,
+        block_downgrade=has_protected_risk,
     )
 
 
@@ -94,12 +103,10 @@ def enforce_urgency(
     proposed: Urgency,
     assessment: RiskAssessment,
 ) -> Urgency:
-    floor = assessment.floor_urgency
-
-    if floor is None:
+    if assessment.floor_urgency is None:
         return proposed
 
-    if PRIORITY[proposed] > PRIORITY[floor]:
-        return floor
+    if PRIORITY[proposed] > PRIORITY[assessment.floor_urgency]:
+        return assessment.floor_urgency
 
     return proposed

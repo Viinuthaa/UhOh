@@ -1,5 +1,6 @@
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -7,6 +8,20 @@ from app.models import Incident
 
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+BROAD_INCIDENT_PATTERNS = [
+    r"\bwidespread\b",
+    r"\ball services\b",
+    r"\bmultiple services\b",
+    r"\bplatform[- ]wide\b",
+    r"\bentire platform\b",
+    r"\bsite[- ]wide\b",
+    r"\baffecting all users\b",
+    r"\ball users are affected\b",
+    r"\bservices are failing\b",
+    r"\bservices are down\b",
+    r"\bmultiple systems\b",
+]
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -29,6 +44,30 @@ def load_json_list(path: Path) -> list[dict]:
         raise ValueError(f"{path.name} must contain a JSON list")
 
     return [record for record in records if isinstance(record, dict)]
+
+
+def _incident_indicates_widespread_impact(
+    incident: Incident,
+) -> bool:
+    text = incident.text.lower()
+
+    explicit_broad_language = any(
+        re.search(pattern, text)
+        for pattern in BROAD_INCIDENT_PATTERNS
+    )
+
+    explicitly_affected_multiple_services = (
+        len({
+            service.lower()
+            for service in incident.affected_services
+            if service and service.lower() != "unknown"
+        }) >= 3
+    )
+
+    return (
+        explicit_broad_language
+        or explicitly_affected_multiple_services
+    )
 
 
 def correlate_incident(
@@ -110,7 +149,6 @@ def correlate_incident(
             except (ValueError, TypeError):
                 continue
 
-            # Ignore stale health observations.
             if health_time < window_start or health_time > now:
                 continue
 
@@ -122,10 +160,21 @@ def correlate_incident(
 
     degraded_list = list(degraded_services.values())
 
+    has_widespread_health_degradation = len(degraded_list) >= 3
+    incident_indicates_widespread_impact = (
+        _incident_indicates_widespread_impact(incident)
+    )
+
+    # Health data alone must not turn an unrelated incident into an outage.
+    widespread_degradation = (
+        has_widespread_health_degradation
+        and incident_indicates_widespread_impact
+    )
+
     return {
         "related_deployments": related_deployments,
         "degraded_services": degraded_list,
-        "widespread_degradation": len(degraded_list) >= 3,
+        "widespread_degradation": widespread_degradation,
         "correlation_flags": [
             *(
                 ["recent_deployment"]
@@ -133,7 +182,7 @@ def correlate_incident(
             ),
             *(
                 ["widespread_degradation"]
-                if len(degraded_list) >= 3 else []
+                if widespread_degradation else []
             ),
         ],
     }

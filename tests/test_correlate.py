@@ -213,3 +213,45 @@ def test_rejects_naive_current_time(tmp_path):
         assert False, "Expected a timezone validation error"
     except ValueError as error:
         assert "timezone" in str(error)
+
+
+def test_unrelated_health_degradation_does_not_escalate_settings_typo(
+    tmp_path,
+):
+    create_correlation_data(tmp_path)
+
+    incident = Incident(
+        id="INC-TEST",
+        text="Settings page has a minor typo",
+        service="settings",
+    )
+
+    result = correlate_incident(
+        incident,
+        data_dir=tmp_path,
+        now=FIXED_NOW,
+    )
+
+    assert len(result["degraded_services"]) == 3
+    assert result["widespread_degradation"] is False
+    assert "widespread_degradation" not in result["correlation_flags"]
+
+
+def test_unrelated_health_degradation_does_not_escalate_security_incident(
+    tmp_path,
+):
+    create_correlation_data(tmp_path)
+
+    incident = Incident(
+        id="INC-TEST",
+        text="Unauthorized access exposed customer information",
+        service="authentication",
+    )
+
+    result = correlate_incident(
+        incident,
+        data_dir=tmp_path,
+        now=FIXED_NOW,
+    )
+
+    assert result["widespread_degradation"] is False
