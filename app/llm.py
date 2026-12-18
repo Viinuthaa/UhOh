@@ -47,11 +47,16 @@ incident_type, urgency, confidence, missing_info, uncertainty, rationale.
 """
 
 
+def _matches(patterns: list[str], text: str) -> bool:
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
 def _mock_classify(incident: Incident) -> Classification:
     """
     Deterministic offline classifier for development and automated tests.
     The deterministic safety rules in rules.py remain authoritative.
     """
+
     text = incident.text.lower()
 
     security_patterns = [
@@ -59,8 +64,10 @@ def _mock_classify(incident: Incident) -> Classification:
         r"\bdata breach\b",
         r"\bprivacy breach\b",
         r"\bexposed customer\b",
-        r"\bleaked\b",
+        r"\bcustomer information exposed\b",
+        r"\bpersonal information leaked\b",
         r"\bcredentials exposed\b",
+        r"\bdata exposure\b",
     ]
 
     data_loss_patterns = [
@@ -68,7 +75,9 @@ def _mock_classify(incident: Incident) -> Classification:
         r"\bdeleted\b",
         r"\brecords? (?:are )?missing\b",
         r"\bcorrupted\b",
-        r"\bdata recovery\b",
+        r"\bdata corrupted\b",
+        r"\brecords? erased\b",
+        r"\bcustomer records?\b.{0,50}\b(deleted|erased|lost|missing)\b",
     ]
 
     outage_patterns = [
@@ -77,14 +86,20 @@ def _mock_classify(incident: Incident) -> Classification:
         r"\bservice unavailable\b",
         r"\bcompletely down\b",
         r"\ball users affected\b",
+        r"\bplatform-wide outage\b",
+        r"\bmultiple services are down\b",
+        r"\bentire platform\b.{0,30}\bdown\b",
     ]
 
     regression_patterns = [
-        r"\bafter deployment\b",
-        r"\bafter deploy\b",
-        r"\bnew release\b",
+        r"\bafter (?:the )?(?:latest )?deployment\b",
+        r"\bafter (?:the )?(?:latest )?deploy\b",
+        r"\bafter (?:the )?new release\b",
+        r"\bfollowing (?:the )?(?:latest )?deployment\b",
+        r"\bintroduced by (?:the )?(?:latest )?release\b",
         r"\bregression\b",
-        r"\bintroduced by\b",
+        r"\bstarted immediately after\b",
+        r"\bsince the deployment\b",
     ]
 
     duplicate_patterns = [
@@ -92,62 +107,90 @@ def _mock_classify(incident: Incident) -> Classification:
         r"\brepeated alert\b",
         r"\bsame alert\b",
         r"\breported already\b",
+        r"\bduplicate notifications?\b",
+        r"\brepeated notifications?\b",
+        r"\bdelivered \w+ times\b",
+        r"\bsent \w+ times\b",
+        r"\bsame .{0,60} alert .{0,40} times\b",
     ]
 
-    def matches(patterns: list[str]) -> bool:
-        return any(re.search(pattern, text) for pattern in patterns)
+    low_severity_patterns = [
+        r"\btypo\b",
+        r"\bspelling mistake\b",
+        r"\bspelling error\b",
+        r"\bminor spelling\b",
+        r"\bcosmetic\b",
+        r"\bminor display issue\b",
+        r"\bminor presentation issue\b",
+        r"\bminor visual issue\b",
+        r"\bspacing issue\b",
+        r"\balignment issue\b",
+        r"\bno functionality is affected\b",
+        r"\ball functionality is working normally\b",
+    ]
 
-    if matches(security_patterns):
+    if _matches(security_patterns, text):
         incident_type = IncidentType.SECURITY_PRIVACY
         urgency = Urgency.P1
         confidence = 0.96
-        rationale = "The report contains indicators of unauthorized access or exposed information."
+        rationale = (
+            "The report contains indicators of unauthorized access "
+            "or exposed information."
+        )
 
-    elif matches(data_loss_patterns):
+    elif _matches(data_loss_patterns, text):
         incident_type = IncidentType.DATA_LOSS
         urgency = Urgency.P1
         confidence = 0.94
-        rationale = "The report indicates potentially missing, deleted, or corrupted data."
+        rationale = (
+            "The report indicates potentially missing, deleted, "
+            "or corrupted data."
+        )
 
-    elif matches(outage_patterns):
+    elif _matches(outage_patterns, text):
         incident_type = IncidentType.OUTAGE
         urgency = Urgency.P1
         confidence = 0.90
         rationale = "The report indicates broad service unavailability."
 
-    elif matches(regression_patterns):
+    elif _matches(regression_patterns, text):
         incident_type = IncidentType.REGRESSION
         urgency = Urgency.P2
-        confidence = 0.84
-        rationale = "The report suggests a problem associated with a recent change."
+        confidence = 0.86
+        rationale = (
+            "The report associates the problem with a recent deployment "
+            "or software change."
+        )
 
-    elif matches(duplicate_patterns):
+    elif _matches(duplicate_patterns, text):
         incident_type = IncidentType.DUPLICATE
         urgency = Urgency.P3
         confidence = 0.88
-        rationale = "The report indicates that this alert may already have been reported."
+        rationale = (
+            "The report indicates repeated notifications for a potentially "
+            "existing incident."
+        )
 
-    elif any(word in text for word in ["typo", "spacing", "alignment", "cosmetic"]):
+    elif _matches(low_severity_patterns, text) or any(
+        word in text for word in ["typo", "spacing", "alignment", "cosmetic"]
+    ):
         incident_type = IncidentType.LOW_SEV
         urgency = Urgency.P4
-        confidence = 0.85
-        rationale = "The report describes a minor presentation issue."
-
-    elif any(word in text for word in ["checkout", "payment", "database", "timeout", "latency"]):
-        incident_type = IncidentType.OUTAGE
-        urgency = Urgency.P2
-        confidence = 0.72
-        rationale = "The report suggests a service or functionality problem, but its scope is unclear."
+        confidence = 0.88
+        rationale = "The report describes a minor issue with limited impact."
 
     else:
         incident_type = IncidentType.UNCLEAR
         urgency = Urgency.P3
         confidence = 0.35
-        rationale = "The report does not contain enough information for a confident classification."
+        rationale = (
+            "The report does not contain enough specific information "
+            "for a confident classification."
+        )
 
     missing_info = []
 
-    if incident.service == "unknown":
+    if incident.service.strip().lower() in {"", "unknown"}:
         missing_info.append("Affected service")
 
     if not incident.affected_services:
@@ -158,7 +201,9 @@ def _mock_classify(incident: Incident) -> Classification:
         urgency=urgency,
         confidence=confidence,
         missing_info=missing_info,
-        uncertainty="Classification is based only on the supplied incident report.",
+        uncertainty=(
+            "Classification is based only on the supplied incident report."
+        ),
         rationale=rationale,
     )
 
@@ -173,6 +218,7 @@ def classify_incident(incident: Incident) -> Classification:
       OPENAI_BASE_URL=...   optional
       LLM_MODEL=...         optional
     """
+
     mode = os.getenv("LLM_MODE", "mock").strip().lower()
 
     if mode == "mock":

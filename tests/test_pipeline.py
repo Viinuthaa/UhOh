@@ -1,5 +1,6 @@
 
 import json
+from datetime import datetime, timezone
 
 from app.models import Incident, IncidentType, Urgency
 from app.pipeline import run_triage
@@ -13,6 +14,34 @@ def make_empty_data_dir(tmp_path):
         "deployments.json",
     ]:
         (tmp_path / filename).write_text("[]", encoding="utf-8")
+
+
+def add_widespread_degradation(tmp_path, timestamp):
+    records = [
+        {
+            "service": "checkout",
+            "status": "degraded",
+            "details": "Elevated payment errors.",
+            "timestamp": timestamp,
+        },
+        {
+            "service": "database",
+            "status": "degraded",
+            "details": "High connection latency.",
+            "timestamp": timestamp,
+        },
+        {
+            "service": "authentication",
+            "status": "degraded",
+            "details": "Authentication timeouts.",
+            "timestamp": timestamp,
+        },
+    ]
+
+    (tmp_path / "service_health.json").write_text(
+        json.dumps(records),
+        encoding="utf-8",
+    )
 
 
 def test_safe_incident_completes_triage(monkeypatch, tmp_path):
@@ -142,3 +171,109 @@ def test_pipeline_writes_jsonl_traces(monkeypatch, tmp_path):
 
     assert events[0]["step"] == "risk_assessment"
     assert events[-1]["step"] == "triage_complete"
+
+
+def test_widespread_degradation_upgrades_unclear_incident(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "mock")
+    make_empty_data_dir(tmp_path)
+
+    timestamp = datetime(
+        2026, 12, 18, 20, 30,
+        tzinfo=timezone.utc,
+    )
+
+    add_widespread_degradation(
+        tmp_path,
+        timestamp.isoformat(),
+    )
+
+    incident = Incident(
+        id="INC-WIDE",
+        text="Multiple services are experiencing degradation across the platform.",
+        service="unknown",
+        timestamp=timestamp,
+    )
+
+    trace_path = tmp_path / "traces" / "widespread.jsonl"
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=trace_path,
+    )
+
+    assert result.type == IncidentType.OUTAGE
+    assert result.urgency == Urgency.P1
+    assert result.confidence == 0.90
+    assert "widespread_outage" in result.risk_flags
+    assert result.requires_approval is True
+
+    assert "widespread degradation" in result.uncertainty.lower()
+    assert "cause" in result.uncertainty.lower()
+
+    actions = [step.action for step in result.plan]
+
+    assert "create_ticket" in actions
+    assert "page_owner" in actions
+    assert "escalate" in actions
+
+    events = [
+        json.loads(line)
+        for line in trace_path.read_text(encoding="utf-8").splitlines()
+    ]
+
+    classification_event = next(
+        event for event in events
+        if event["step"] == "classification"
+    )
+
+    assert classification_event["output"]["type"] == "outage"
+    assert classification_event["output"]["confidence"] == 0.90
+    assert "service-health records" in (
+        classification_event["output"]["rationale"].lower()
+    )
+
+
+def test_security_classification_is_preserved_with_widespread_degradation(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("LLM_MODE", "mock")
+    make_empty_data_dir(tmp_path)
+
+    timestamp = datetime(
+        2026, 12, 18, 20, 30,
+        tzinfo=timezone.utc,
+    )
+
+    add_widespread_degradation(
+        tmp_path,
+        timestamp.isoformat(),
+    )
+
+    incident = Incident(
+        id="INC-SEC-WIDE",
+        text=(
+    "Unauthorized access exposed customer information. "
+    "Multiple services are experiencing degradation across the platform."
+),
+        service="authentication",
+        timestamp=timestamp,
+    )
+
+    result = run_triage(
+        incident,
+        data_dir=tmp_path,
+        trace_path=None,
+    )
+
+    assert result.type == IncidentType.SECURITY_PRIVACY
+    assert result.urgency == Urgency.P1
+    assert result.confidence == 0.96
+
+    assert "security_privacy" in result.risk_flags
+    assert "widespread_outage" in result.risk_flags
+    assert result.requires_approval is True

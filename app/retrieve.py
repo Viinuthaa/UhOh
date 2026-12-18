@@ -16,11 +16,16 @@ STOP_WORDS = {
     "what", "when", "where", "which", "with", "our", "we",
     "i", "my", "me", "after", "before", "there", "their",
     "they", "them", "can", "could", "would", "should",
+    "an", "also", "only", "not", "no", "all", "some",
+    "very", "more", "most", "other", "same", "one",
 
-    # Generic incident words are weak retrieval signals.
+    # Generic incident language.
     "error", "errors", "failure", "failures", "failed",
     "failing", "broken", "issue", "issues", "problem",
-    "problems", "incident", "incidents",
+    "problems", "incident", "incidents", "report",
+    "reports", "something", "working", "users", "user",
+    "service", "services", "specific", "identified",
+    "unknown", "minor", "appears", "appear",
 }
 
 SYNONYMS = {
@@ -38,6 +43,10 @@ SYNONYMS = {
     "records": "record",
     "customers": "customer",
     "credentials": "credential",
+    "deployments": "deployment",
+    "deployed": "deployment",
+    "notifications": "notification",
+    "repeated": "repeat",
 }
 
 
@@ -103,19 +112,20 @@ def retrieve_evidence(
     incident: Incident,
     data_dir: Path | str = DEFAULT_DATA_DIR,
     top_k: int = 3,
-    min_score: float = 0.25,
+    min_score: float = 0.30,
 ) -> list[Evidence]:
 
     if top_k <= 0:
         return []
 
-    query_text = " ".join([
-        incident.text,
-        incident.service,
-        " ".join(incident.affected_services),
-    ])
+    query_parts = [incident.text]
 
-    query_tokens = set(tokenize(query_text))
+    if incident.service.strip().lower() not in {"", "unknown"}:
+        query_parts.append(incident.service)
+
+    query_parts.extend(incident.affected_services)
+
+    query_tokens = set(tokenize(" ".join(query_parts)))
 
     if not query_tokens:
         return []
@@ -147,7 +157,7 @@ def retrieve_evidence(
 
     known_query_tokens = query_tokens.intersection(document_frequency)
 
-    if not known_query_tokens:
+    if len(known_query_tokens) < 2:
         return []
 
     idf = {
@@ -167,7 +177,8 @@ def retrieve_evidence(
     for document, tokens in zip(documents, tokenized_documents):
         matched_tokens = known_query_tokens.intersection(tokens)
 
-        if not matched_tokens:
+        # A single shared term is not enough to establish relevance.
+        if len(matched_tokens) < 2:
             continue
 
         score = sum(idf[token] for token in matched_tokens)
@@ -178,12 +189,11 @@ def retrieve_evidence(
 
         scored_documents.append((normalized_score, document))
 
-    # Prefer operational runbooks over historical examples.
-    # Relevance is still checked before a document is included.
+    # Rank by relevance first. Prefer runbooks only when relevance is equal.
     scored_documents.sort(
         key=lambda item: (
-            0 if item[1]["source_type"] == "runbook" else 1,
             -item[0],
+            0 if item[1]["source_type"] == "runbook" else 1,
             item[1]["id"],
         )
     )

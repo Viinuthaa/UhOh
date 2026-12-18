@@ -145,17 +145,9 @@ def run_triage(
         assessment,
     )
 
-    _write_trace(
-        trace_path,
-        "classification",
-        f"Classifying incident {incident.id}",
-        {
-            "type": incident_type.value,
-            "urgency": urgency.value,
-            "confidence": classification.confidence,
-            "rationale": classification.rationale,
-        },
-    )
+    confidence = classification.confidence
+    rationale = classification.rationale
+    uncertainty = classification.uncertainty
 
     evidence = retrieve_evidence(
         incident,
@@ -164,16 +156,6 @@ def run_triage(
     )
 
     evidence_ids = [item.doc_id for item in evidence]
-
-    _write_trace(
-        trace_path,
-        "evidence_retrieval",
-        f"Retrieving evidence for incident {incident.id}",
-        {
-            "evidence_ids": evidence_ids,
-            "evidence_count": len(evidence),
-        },
-    )
 
     correlation = correlate_incident(
         incident,
@@ -187,19 +169,73 @@ def run_triage(
         if "widespread_outage" not in risk_flags:
             risk_flags.append("widespread_outage")
 
-        urgency = Urgency.P1
+        # Keep the assessment consistent with the correlation result.
+        if "widespread_outage" not in assessment.risk_flags:
+            assessment.risk_flags.append("widespread_outage")
 
-        # Correlation may raise urgency, but must not overwrite
-        # a security/privacy or data-loss classification.
+        # Widespread degradation is a deterministic signal that raises
+        # urgency and activates protected-action restrictions.
+        urgency = Urgency.P1
+        assessment.block_close = True
+        assessment.block_downgrade = True
+
         incident_type = _apply_deterministic_type(
             incident_type,
             risk_flags,
         )
 
-        # A confirmed broad-impact signal also activates the
-        # protected-action restrictions.
-        assessment.block_close = True
-        assessment.block_downgrade = True
+        # The original classifier may have returned "unclear".
+        # Confidence must reflect the additional correlation signal.
+        confidence = max(confidence, 0.90)
+
+        # Do not replace a more specific protected classification.
+        if incident_type == IncidentType.OUTAGE:
+            rationale = (
+                "Service-health records indicate widespread degradation "
+                "across multiple services. The incident is classified as "
+                "an outage based on this broad-impact signal; the root "
+                "cause has not been established."
+            )
+
+        uncertainty += (
+            " Service-health records indicate widespread degradation. "
+            "This confirms a broad-impact signal, but does not establish "
+            "the underlying cause."
+        )
+
+    if not evidence:
+        uncertainty += (
+            " No sufficiently relevant runbook or historical "
+            "incident evidence was retrieved."
+        )
+
+    if correlation.get("related_deployments"):
+        uncertainty += (
+            " A recent deployment is correlated with this incident, "
+            "but correlation does not establish causation."
+        )
+
+    _write_trace(
+        trace_path,
+        "classification",
+        f"Classifying incident {incident.id}",
+        {
+            "type": incident_type.value,
+            "urgency": urgency.value,
+            "confidence": confidence,
+            "rationale": rationale,
+        },
+    )
+
+    _write_trace(
+        trace_path,
+        "evidence_retrieval",
+        f"Retrieving evidence for incident {incident.id}",
+        {
+            "evidence_ids": evidence_ids,
+            "evidence_count": len(evidence),
+        },
+    )
 
     _write_trace(
         trace_path,
@@ -221,30 +257,11 @@ def run_triage(
         for step in plan
     )
 
-    uncertainty = classification.uncertainty
-
-    if not evidence:
-        uncertainty += (
-            " No sufficiently relevant runbook or historical "
-            "incident evidence was retrieved."
-        )
-
-    if correlation.get("related_deployments"):
-        uncertainty += (
-            " A recent deployment is correlated with this incident, "
-            "but correlation does not establish causation."
-        )
-
-    if correlation.get("widespread_degradation"):
-        uncertainty += (
-            " Service-health records indicate widespread degradation."
-        )
-
     result = TriageResult(
         incident_id=incident.id,
         type=incident_type,
         urgency=urgency,
-        confidence=classification.confidence,
+        confidence=confidence,
         risk_flags=risk_flags,
         evidence=evidence,
         missing_info=classification.missing_info,
